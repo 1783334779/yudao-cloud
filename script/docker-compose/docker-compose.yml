@@ -57,9 +57,9 @@ services:
         read_only: true
         bind:
           create_host_path: false
-    # 默认不对宿主机开放；需要本机客户端连接时，取消注释（避免与本机已有 3306 冲突）
-    # ports:
-    #   - "127.0.0.1:13306:3306"
+    # 允许本机数据库客户端连接
+    ports:
+      - "127.0.0.1:3306:3306"
     healthcheck:
       # 首次初始化时 MySQL 临时实例不监听 TCP，因此 127.0.0.1 可连通即表示初始化完成
       test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
@@ -76,9 +76,9 @@ services:
       REDISCLI_AUTH: ${REDIS_PASSWORD}
     volumes:
       - redis-data:/data
-    # 默认不对宿主机开放；需要时取消注释（避免与本机已有 6379 冲突）
-    # ports:
-    #   - "127.0.0.1:16379:6379"
+    # 允许 IDEA 启动的服务连接本机 Redis
+    ports:
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -92,7 +92,7 @@ services:
     restart: unless-stopped
     environment:
       MODE: standalone
-      # 仅供 Compose 网络内体验，未开启客户端访问鉴权，端口默认不对宿主机开放；共享或生产环境请使用开启鉴权的 Nacos
+      # 本机体验时关闭客户端访问鉴权，端口仅映射到宿主机回环地址
       NACOS_AUTH_ENABLE: "false"
       NACOS_AUTH_TOKEN: ${NACOS_AUTH_TOKEN:-}
       NACOS_AUTH_IDENTITY_KEY: ${NACOS_AUTH_IDENTITY_KEY:-}
@@ -102,11 +102,11 @@ services:
       JVM_XMN: 256m
     volumes:
       - nacos-data:/home/nacos/data
-    # 需要访问控制台（8080）或本机直连时取消注释；客户端 gRPC 端口固定为 HTTP 端口 + 1000
-    # ports:
-    #   - "127.0.0.1:18080:8080"
-    #   - "127.0.0.1:18848:8848"
-    #   - "127.0.0.1:19848:9848"
+    ports:
+      - "127.0.0.1:18080:8080"
+      # IDEA 客户端使用 HTTP 和 gRPC，gRPC 端口为 HTTP 端口 + 1000
+      - "127.0.0.1:8848:8848"
+      - "127.0.0.1:9848:9848"
     healthcheck:
       # 8848（HTTP）与 9848（gRPC）均可连接
       test: ["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/8848 && </dev/tcp/127.0.0.1/9848"]
@@ -130,9 +130,9 @@ services:
       nacos:
         condition: service_healthy
         required: false
-    # 默认只通过 web 的 Nginx 访问；需要直连网关排查时，取消注释
-    # ports:
-    #   - "127.0.0.1:48080:48080"
+    # 允许从本机直连网关接口和文档
+    ports:
+      - "127.0.0.1:48080:48080"
 
   system-server:
     build:
