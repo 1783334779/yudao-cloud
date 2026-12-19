@@ -1002,6 +1002,22 @@ public class BpmTaskServiceFlowableTest extends BaseFlowableUnitTest {
     }
 
     @Test
+    public void testTodoPage_delegatedBeforeSign() {
+        String instanceId = startProcessInstance();
+        String parentId = getRunningTask(instanceId).getId();
+        taskUpdateService.delegateTask(1L, new BpmTaskDelegateReqVO().setId(parentId).setDelegateUserId(2L).setReason("委派"));
+        taskUpdateService.createSignTask(2L, new BpmTaskSignCreateReqVO().setId(parentId)
+                .setType(BpmTaskSignTypeEnum.BEFORE.getType()).setUserIds(Set.of(3L)).setReason("加签"));
+
+        // 原委派人不能看到等待任务，实际加签人可减签，子任务仍由用户 3 审批
+        assertEquals(0, taskQueryService.getTaskTodoPage(1L, new BpmTaskPageReqVO()).getTotal());
+        assertEquals(List.of(parentId), taskQueryService.getTaskTodoPage(2L, new BpmTaskPageReqVO())
+                .getList().stream().map(Task::getId).toList());
+        assertEquals(1, taskQueryService.getTodoTask(2L, parentId, instanceId).getChildren().size());
+        assertEquals(1, taskQueryService.getTaskTodoPage(3L, new BpmTaskPageReqVO()).getTotal());
+    }
+
+    @Test
     public void testDeleteSignTask_partial() {
         // 准备参数：task1 向前加签给用户 2、用户 3
         String processInstanceId = startProcessInstance();
@@ -1010,6 +1026,15 @@ public class BpmTaskServiceFlowableTest extends BaseFlowableUnitTest {
                 .setType(BpmTaskSignTypeEnum.BEFORE.getType()).setUserIds(Set.of(2L, 3L)).setReason("加签"));
         Map<String, Task> childTasks = taskQueryService.getTaskListByParentTaskId(task1.getId()).stream()
                 .collect(Collectors.toMap(Task::getAssignee, Function.identity()));
+
+        // 等待人可从待办进入详情减签，不能提前办理
+        List<Task> waiting = taskQueryService.getTaskTodoPage(1L, new BpmTaskPageReqVO()).getList();
+        assertEquals(List.of(task1.getId()), waiting.stream().map(Task::getId).toList());
+        assertNull(waiting.get(0).getAssignee());
+        BpmTaskRespVO detail = taskQueryService.getTodoTask(1L, task1.getId(), processInstanceId);
+        assertEquals(BpmTaskStatusEnum.WAIT.getStatus(), detail.getStatus());
+        assertEquals(2, detail.getChildren().size());
+        assertEquals(0, taskQueryService.getTaskTodoPage(4L, new BpmTaskPageReqVO()).getTotal());
 
         // 调用：减签用户 2
         taskUpdateService.deleteSignTask(1L, new BpmTaskSignDeleteReqVO().setId(childTasks.get("2").getId())
@@ -1021,6 +1046,9 @@ public class BpmTaskServiceFlowableTest extends BaseFlowableUnitTest {
         Task parentTask = taskQueryService.getTask(task1.getId());
         assertNull(parentTask.getAssignee());
         assertEquals(BpmTaskSignTypeEnum.BEFORE.getType(), parentTask.getScopeType());
+
+        assertEquals(List.of(childTasks.get("3").getId()), taskQueryService.getTodoTask(1L, task1.getId(), processInstanceId)
+                .getChildren().stream().map(BpmTaskRespVO::getId).toList());
 
         // 调用 + 断言：用户 3 审批通过后，父任务恢复给用户 1 审批
         taskUpdateService.approveTask(3L, new BpmTaskApproveReqVO().setId(childTasks.get("3").getId()).setReason("同意"));

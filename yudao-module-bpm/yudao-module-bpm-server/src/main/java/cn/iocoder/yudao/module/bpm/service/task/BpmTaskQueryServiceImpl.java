@@ -69,9 +69,22 @@ public class BpmTaskQueryServiceImpl implements BpmTaskQueryService {
 
     @Override
     public PageResult<Task> getTaskTodoPage(Long userId, BpmTaskPageReqVO pageVO) {
-        TaskQuery taskQuery = taskService.createTaskQuery()
-                .taskAssignee(String.valueOf(userId)) // 分配给自己
-                .active()
+        // 向前加签期间父任务没有 assignee。委派时 owner 是原委派人，需以实际等待人为准。
+        String uid = userId.toString();
+        List<String> waitingIds = taskService.createTaskQuery().active().taskTenantId(FlowableUtils.getTenantId())
+                .taskUnassigned().includeTaskLocalVariables()
+                .or().taskOwner(uid).taskVariableValueEquals(BpmnVariableConstants.TASK_SIGN_WAIT_ASSIGNEE, uid).endOr()
+                .list().stream()
+                .filter(task -> BpmTaskSignTypeEnum.BEFORE.getType().equals(task.getScopeType())
+                        && BpmTaskStatusEnum.WAIT.getStatus().equals(FlowableUtils.getTaskStatus(task))
+                        && uid.equals(getSignTaskOwner(task)))
+                .map(Task::getId).toList();
+        // 在分页前合并两类任务，保持筛选、总数和排序一致
+        TaskQuery taskQuery = taskService.createTaskQuery().or().taskAssignee(uid);
+        if (!waitingIds.isEmpty()) {
+            taskQuery.taskIds(waitingIds);
+        }
+        taskQuery.endOr().active().includeTaskLocalVariables()
                 // 排除退回修改中的任务：等待修改人重新提交，审批人暂时不能处理。在查询条件中排除，保证分页准确
                 .taskVariableValueNotEquals(BpmnVariableConstants.TASK_VARIABLE_STATUS, BpmTaskStatusEnum.WAIT_REVISION.getStatus())
                 .includeProcessVariables()
@@ -112,7 +125,12 @@ public class BpmTaskQueryServiceImpl implements BpmTaskQueryService {
         }
 
         // 2. 查询该任务的子任务
-        List<Task> childrenTasks = getAllChildrenTaskListByParentTaskId(todoTask.getId(), CollUtil.newArrayList(todoTask));
+        List<Task> childrenTasks = Collections.emptyList();
+        if (BpmTaskSignTypeEnum.of(todoTask.getScopeType()) != null) {
+            List<Task> tasks = taskService.createTaskQuery().processInstanceId(todoTask.getProcessInstanceId())
+                    .includeTaskLocalVariables().list();
+            childrenTasks = getAllChildrenTaskListByParentTaskId(todoTask.getId(), tasks);
+        }
 
         // 3. 转换返回
         BpmnModel bpmnModel = bpmProcessDefinitionService.getProcessDefinitionBpmnModel(todoTask.getProcessDefinitionId());

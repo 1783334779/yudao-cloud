@@ -46,7 +46,9 @@ public interface BpmTaskConvert {
                                                         Map<String, ProcessInstance> processInstanceMap,
                                                         Map<Long, AdminUserRespDTO> userMap,
                                                         Map<String, BpmProcessDefinitionInfoDO> processDefinitionInfoMap) {
+        Map<String, Task> tasks = CollectionUtils.convertMap(pageResult.getList(), Task::getId);
         return BeanUtils.toBean(pageResult, BpmTaskRespVO.class, taskVO -> {
+            taskVO.setStatus(FlowableUtils.getTaskStatus(tasks.get(taskVO.getId())));
             ProcessInstance processInstance = processInstanceMap.get(taskVO.getProcessInstanceId());
             if (processInstance == null) {
                 return;
